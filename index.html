@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#0D1117" />
+  <meta name="theme-color" content="#FFFFFF" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="CalBalance" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
   <link rel="manifest" href="manifest.json" />
@@ -14,7 +14,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    body { background: #0D1117; overflow-x: hidden; -webkit-font-smoothing: antialiased; }
+    body { background: #F2F2F7; overflow-x: hidden; -webkit-font-smoothing: antialiased; color: #1C1C1E; }
     input[type=number]::-webkit-inner-spin-button,
     input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
     input[type=number] { -moz-appearance: textfield; }
@@ -96,27 +96,27 @@
 
     // ─── COLORS & STYLES ────────────────────────────
     const C = {
-      bg: "#0D1117", card: "#161B22", cardAlt: "#1C2333", border: "#30363D",
-      text: "#E6EDF3", dim: "#8B949E", muted: "#484F58",
-      accent: "#58A6FF", green: "#3FB950", red: "#F85149",
-      yellow: "#D29922", orange: "#DB6D28", inputBg: "#0D1117",
+      bg: "#F2F2F7", card: "#FFFFFF", cardAlt: "#F8F8FA", border: "#E5E5EA",
+      text: "#1C1C1E", dim: "#8E8E93", muted: "#AEAEB2",
+      accent: "#34C759", green: "#34C759", red: "#FF3B30",
+      yellow: "#FF9500", orange: "#FF9500", inputBg: "#FFFFFF",
     };
 
     const S = {
       app: { background: C.bg, color: C.text, minHeight: "100vh", minHeight: "100dvh", fontFamily: "'DM Sans', 'Segoe UI', sans-serif", fontSize: 18, maxWidth: 480, margin: "0 auto", position: "relative", paddingBottom: 80 },
-      header: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "18px 20px 10px", borderBottom: "1px solid " + C.border, position: "sticky", top: 0, background: C.bg, zIndex: 50 },
-      headerTitle: { fontSize: 22, fontWeight: 700, letterSpacing: -0.5 },
+      header: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "env(safe-area-inset-top, 12px) 20px 10px", borderBottom: "1px solid " + C.border, position: "sticky", top: 0, background: "#FFFFFF", zIndex: 50 },
+      headerTitle: { fontSize: 22, fontWeight: 700, letterSpacing: -0.5, color: C.text },
       page: { padding: "16px 20px" },
-      card: { background: C.card, borderRadius: 14, padding: "18px 20px", marginBottom: 14, border: "1px solid " + C.border },
+      card: { background: C.card, borderRadius: 14, padding: "18px 20px", marginBottom: 14, border: "1px solid " + C.border, boxShadow: "0 1px 3px rgba(0,0,0,0.04)" },
       cardAlt: { background: C.cardAlt, borderRadius: 14, padding: "18px 20px", marginBottom: 14, border: "1px solid " + C.border },
-      label: { fontSize: 13, color: C.dim, fontWeight: 500, marginBottom: 4, display: "block", textTransform: "uppercase", letterSpacing: 0.8 },
-      bigNum: { fontSize: 36, fontWeight: 800, letterSpacing: -1.5, lineHeight: 1.1 },
+      label: { fontSize: 13, color: C.dim, fontWeight: 600, marginBottom: 4, display: "block", textTransform: "uppercase", letterSpacing: 0.8 },
+      bigNum: { fontSize: 36, fontWeight: 800, letterSpacing: -1.5, lineHeight: 1.1, color: C.text },
       input: { width: "100%", padding: "12px 14px", borderRadius: 10, border: "1px solid " + C.border, background: C.inputBg, color: C.text, fontSize: 17, boxSizing: "border-box", outline: "none" },
       select: { width: "100%", padding: "12px 14px", borderRadius: 10, border: "1px solid " + C.border, background: C.inputBg, color: C.text, fontSize: 17, boxSizing: "border-box", appearance: "none" },
       btn: { width: "100%", padding: "14px", borderRadius: 12, border: "none", background: C.accent, color: "#fff", fontSize: 17, fontWeight: 700, cursor: "pointer", letterSpacing: -0.3 },
       btnDanger: { background: C.red },
       btnGhost: { background: "transparent", border: "1px solid " + C.border, color: C.text },
-      nav: { position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 480, display: "flex", background: C.card, borderTop: "1px solid " + C.border, zIndex: 100, paddingBottom: "env(safe-area-inset-bottom, 0px)" },
+      nav: { position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 480, display: "flex", background: "#FFFFFF", borderTop: "1px solid " + C.border, zIndex: 100, paddingBottom: "env(safe-area-inset-bottom, 0px)" },
       navItem: { flex: 1, padding: "10px 0 12px", textAlign: "center", fontSize: 11, color: C.dim, cursor: "pointer", fontWeight: 500 },
       navActive: { color: C.accent },
       pill: { display: "inline-block", padding: "4px 12px", borderRadius: 20, fontSize: 13, fontWeight: 600 },
@@ -124,7 +124,7 @@
       flex1: { flex: 1 },
       entryRow: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 0", borderBottom: "1px solid " + C.border },
       secTitle: { fontSize: 14, fontWeight: 700, color: C.dim, textTransform: "uppercase", letterSpacing: 1, marginBottom: 10, marginTop: 6 },
-      warning: { background: "#2D1B00", border: "1px solid " + C.orange, borderRadius: 10, padding: "12px 16px", marginTop: 8, fontSize: 14, color: C.orange },
+      warning: { background: "#FFF3E0", border: "1px solid " + C.orange, borderRadius: 10, padding: "12px 16px", marginTop: 8, fontSize: 14, color: "#E65100" },
     };
 
     // ─── ICON ───────────────────────────────────────
@@ -290,8 +290,8 @@
       const next = () => { if (validate()) { if (step === 2) finish(); else setStep(s => s + 1); } };
 
       return (
-        <div style={{...S.app, paddingBottom: 20}}>
-          <div style={{ padding: "20px 20px 10px", display: "flex", gap: 6 }}>
+        <div style={{...S.app, paddingBottom: 20, background: "#FFFFFF"}}>
+          <div style={{ padding: "env(safe-area-inset-top, 20px) 20px 10px", display: "flex", gap: 6 }}>
             {[0,1,2].map(i => <div key={i} style={{ flex: 1, height: 4, borderRadius: 2, background: i <= step ? C.accent : C.border }} />)}
           </div>
           <div style={S.page}>{steps[step]}</div>
@@ -488,7 +488,7 @@
 
       return (
         <div style={S.page}>
-          <div style={{...S.card, background: "linear-gradient(135deg, #1C2333 0%, #162030 100%)"}}>
+          <div style={{...S.card, background: "linear-gradient(135deg, #F0FFF4 0%, #E8F5E9 100%)"}}>
             <div style={S.secTitle}>Steps</div>
             <div style={S.row}>
               <div style={S.flex1}>
