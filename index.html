@@ -1,0 +1,765 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0D1117" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CalBalance" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icons/icon-192.png" />
+  <title>CalBalance</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body { background: #0D1117; overflow-x: hidden; -webkit-font-smoothing: antialiased; }
+    input[type=number]::-webkit-inner-spin-button,
+    input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    input[type=number] { -moz-appearance: textfield; }
+    input:focus, select:focus, button:focus { outline: none; }
+    select { -webkit-appearance: none; }
+    #root { min-height: 100vh; min-height: 100dvh; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+
+  <script type="text/babel" data-type="module">
+    const { useState, useEffect, useCallback, useMemo } = React;
+
+    // ─── UTILS ──────────────────────────────────────
+    const uid = () => Math.random().toString(36).slice(2, 10);
+    const getToday = () => new Date().toISOString().slice(0, 10);
+    const fmt = (n) => (n ?? 0).toLocaleString();
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+    // ─── STORAGE (localStorage) ─────────────────────
+    const DB = {
+      _data: {},
+      load() {
+        try {
+          const raw = localStorage.getItem("calbalance");
+          if (raw) this._data = JSON.parse(raw);
+        } catch { this._data = {}; }
+      },
+      save() {
+        try { localStorage.setItem("calbalance", JSON.stringify(this._data)); } catch {}
+      },
+      get(key, fallback = null) { return this._data[key] ?? fallback; },
+      set(key, val) { this._data[key] = val; this.save(); },
+      delete(key) { delete this._data[key]; this.save(); },
+      getAll() { return this._data; },
+      clear() { this._data = {}; this.save(); }
+    };
+    DB.load();
+
+    // ─── CALCULATION ────────────────────────────────
+    function calcBMR(p) {
+      const base = 10 * p.weight_kg + 6.25 * p.height_cm - 5 * p.age;
+      if (p.sex === "male") return base + 5;
+      if (p.sex === "female") return base - 161;
+      return base - 78;
+    }
+    const ACT = { sedentary: 1.2, light: 1.375, moderate: 1.55, active: 1.725 };
+    function calcTarget(p) {
+      const tdee = calcBMR(p) * (ACT[p.activity_level] || 1.2);
+      if (p.goal_type === "lose") return Math.round(tdee - (p.goal_rate || 500));
+      if (p.goal_type === "gain") return Math.round(tdee + (p.goal_rate || 500));
+      return Math.round(tdee);
+    }
+
+    function getDaySummary(dateStr) {
+      const foods = (DB.get("foods", [])).filter(f => f.date === dateStr);
+      const exercises = (DB.get("exercises", [])).filter(e => e.date === dateStr);
+      const steps = DB.get("steps-" + dateStr, 0);
+      const walkCal = Math.round(steps * 0.04);
+      const calIn = foods.reduce((s, f) => s + (f.calories || 0), 0);
+      const exCal = exercises.reduce((s, e) => s + (e.calories_out || 0), 0);
+      const calOut = walkCal + exCal;
+      const profile = DB.get("profile");
+      const target = profile ? calcTarget(profile) : 2000;
+      return {
+        date: dateStr, foods, exercises, steps, walkCal, calIn, exCal, calOut,
+        net: calIn - calOut, target,
+        protein: foods.reduce((s, f) => s + (f.protein_g || 0), 0),
+        carbs: foods.reduce((s, f) => s + (f.carbs_g || 0), 0),
+        fat: foods.reduce((s, f) => s + (f.fat_g || 0), 0),
+        fibre: foods.reduce((s, f) => s + (f.fibre_g || 0), 0),
+      };
+    }
+
+    // ─── COLORS & STYLES ────────────────────────────
+    const C = {
+      bg: "#0D1117", card: "#161B22", cardAlt: "#1C2333", border: "#30363D",
+      text: "#E6EDF3", dim: "#8B949E", muted: "#484F58",
+      accent: "#58A6FF", green: "#3FB950", red: "#F85149",
+      yellow: "#D29922", orange: "#DB6D28", inputBg: "#0D1117",
+    };
+
+    const S = {
+      app: { background: C.bg, color: C.text, minHeight: "100vh", minHeight: "100dvh", fontFamily: "'DM Sans', 'Segoe UI', sans-serif", fontSize: 18, maxWidth: 480, margin: "0 auto", position: "relative", paddingBottom: 80 },
+      header: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "18px 20px 10px", borderBottom: "1px solid " + C.border, position: "sticky", top: 0, background: C.bg, zIndex: 50 },
+      headerTitle: { fontSize: 22, fontWeight: 700, letterSpacing: -0.5 },
+      page: { padding: "16px 20px" },
+      card: { background: C.card, borderRadius: 14, padding: "18px 20px", marginBottom: 14, border: "1px solid " + C.border },
+      cardAlt: { background: C.cardAlt, borderRadius: 14, padding: "18px 20px", marginBottom: 14, border: "1px solid " + C.border },
+      label: { fontSize: 13, color: C.dim, fontWeight: 500, marginBottom: 4, display: "block", textTransform: "uppercase", letterSpacing: 0.8 },
+      bigNum: { fontSize: 36, fontWeight: 800, letterSpacing: -1.5, lineHeight: 1.1 },
+      input: { width: "100%", padding: "12px 14px", borderRadius: 10, border: "1px solid " + C.border, background: C.inputBg, color: C.text, fontSize: 17, boxSizing: "border-box", outline: "none" },
+      select: { width: "100%", padding: "12px 14px", borderRadius: 10, border: "1px solid " + C.border, background: C.inputBg, color: C.text, fontSize: 17, boxSizing: "border-box", appearance: "none" },
+      btn: { width: "100%", padding: "14px", borderRadius: 12, border: "none", background: C.accent, color: "#fff", fontSize: 17, fontWeight: 700, cursor: "pointer", letterSpacing: -0.3 },
+      btnDanger: { background: C.red },
+      btnGhost: { background: "transparent", border: "1px solid " + C.border, color: C.text },
+      nav: { position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 480, display: "flex", background: C.card, borderTop: "1px solid " + C.border, zIndex: 100, paddingBottom: "env(safe-area-inset-bottom, 0px)" },
+      navItem: { flex: 1, padding: "10px 0 12px", textAlign: "center", fontSize: 11, color: C.dim, cursor: "pointer", fontWeight: 500 },
+      navActive: { color: C.accent },
+      pill: { display: "inline-block", padding: "4px 12px", borderRadius: 20, fontSize: 13, fontWeight: 600 },
+      row: { display: "flex", gap: 10, marginBottom: 10 },
+      flex1: { flex: 1 },
+      entryRow: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 0", borderBottom: "1px solid " + C.border },
+      secTitle: { fontSize: 14, fontWeight: 700, color: C.dim, textTransform: "uppercase", letterSpacing: 1, marginBottom: 10, marginTop: 6 },
+      warning: { background: "#2D1B00", border: "1px solid " + C.orange, borderRadius: 10, padding: "12px 16px", marginTop: 8, fontSize: 14, color: C.orange },
+    };
+
+    // ─── ICON ───────────────────────────────────────
+    const Ic = ({ d, size = 22, color = C.text }) => (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
+    );
+    const IC = {
+      home: "M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z M9 22V12h6v10",
+      food: "M18 8h1a4 4 0 010 8h-1 M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z M6 1v3 M10 1v3 M14 1v3",
+      activity: "M22 12h-4l-3 9L9 3l-3 9H2",
+      history: "M12 8v4l3 3 M3.05 11a9 9 0 1118 2",
+      settings: "M12 15a3 3 0 100-6 3 3 0 000 6z",
+      plus: "M12 5v14 M5 12h14",
+      edit: "M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7 M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z",
+      trash: "M3 6h18 M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2",
+      back: "M19 12H5 M12 19l-7-7 7-7",
+    };
+
+    // ─── SHARED COMPONENTS ──────────────────────────
+    function NavBar({ page, setPage }) {
+      const tabs = [["dashboard","Home",IC.home],["food","Food",IC.food],["activity","Activity",IC.activity],["history","History",IC.history],["settings","Settings",IC.settings]];
+      return (
+        <div style={S.nav}>
+          {tabs.map(([id, label, icon]) => (
+            <div key={id} style={{...S.navItem, ...(page === id ? S.navActive : {})}} onClick={() => setPage(id)}>
+              <Ic d={icon} size={20} color={page === id ? C.accent : C.dim} />
+              <div>{label}</div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    function Header({ title }) {
+      return <div style={S.header}><div /><div style={S.headerTitle}>{title}</div><div /></div>;
+    }
+
+    function Field({ label, children }) {
+      return <div style={{ marginBottom: 14 }}><label style={S.label}>{label}</label>{children}</div>;
+    }
+
+    function MacroBar({ protein, carbs, fat, fibre, compact }) {
+      const items = [
+        { label: "Protein", val: protein, color: C.accent },
+        { label: "Carbs", val: carbs, color: C.yellow },
+        { label: "Fat", val: fat, color: C.orange },
+        { label: "Fibre", val: fibre, color: C.green },
+      ];
+      return (
+        <div style={{ display: "flex", gap: compact ? 8 : 12, justifyContent: "space-between" }}>
+          {items.map(({ label, val, color }) => (
+            <div key={label} style={{ textAlign: "center", flex: 1 }}>
+              <div style={{ fontSize: compact ? 16 : 20, fontWeight: 800, color }}>{fmt(Math.round(val))}g</div>
+              <div style={{ fontSize: 11, color: C.dim, marginTop: 2 }}>{label}</div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    // ─── ONBOARDING ─────────────────────────────────
+    function Onboarding({ onDone }) {
+      const [step, setStep] = useState(0);
+      const [form, setForm] = useState({ age: "", sex: null, height_cm: "", weight_kg: "", goal_weight_kg: "", activity_level: "moderate", goal_type: "lose", goal_rate: 500 });
+      const [errors, setErrors] = useState({});
+      const upd = (k, v) => { setForm(p => ({...p, [k]: v})); setErrors(p => ({...p, [k]: null})); };
+
+      const validate = () => {
+        const e = {};
+        if (step === 0) {
+          if (!form.age || form.age < 10 || form.age > 120) e.age = "Enter a valid age";
+          if (!form.height_cm || form.height_cm < 50 || form.height_cm > 300) e.height_cm = "Enter valid height";
+          if (!form.weight_kg || form.weight_kg < 20 || form.weight_kg > 400) e.weight_kg = "Enter valid weight";
+        }
+        if (step === 1) {
+          if (!form.goal_weight_kg || form.goal_weight_kg < 20 || form.goal_weight_kg > 400) e.goal_weight_kg = "Enter valid weight";
+        }
+        setErrors(e);
+        return Object.keys(e).length === 0;
+      };
+
+      const finish = () => {
+        const p = {...form, age: +form.age, height_cm: +form.height_cm, weight_kg: +form.weight_kg, goal_weight_kg: +form.goal_weight_kg, goal_rate: +form.goal_rate};
+        p.daily_calorie_target = calcTarget(p);
+        DB.set("profile", p);
+        onDone();
+      };
+
+      const Err = ({ field }) => errors[field] ? <div style={{ color: C.red, fontSize: 13, marginTop: 4 }}>{errors[field]}</div> : null;
+
+      const ChoiceGrid = ({ options, value, onChange, cols = options.length }) => (
+        <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 8 }}>
+          {options.map(([v, label]) => (
+            <div key={v ?? "skip"} onClick={() => onChange(v)} style={{ padding: "11px 8px", borderRadius: 10, border: `2px solid ${value === v ? C.accent : C.border}`, textAlign: "center", cursor: "pointer", fontSize: 14, fontWeight: value === v ? 700 : 400, color: value === v ? C.accent : C.dim, background: value === v ? C.accent + "15" : "transparent" }}>
+              {label}
+            </div>
+          ))}
+        </div>
+      );
+
+      const steps = [
+        <div key={0}>
+          <div style={{ fontSize: 28, fontWeight: 800, marginBottom: 8, letterSpacing: -1 }}>About You</div>
+          <div style={{ color: C.dim, marginBottom: 24, fontSize: 16 }}>Let's calculate your daily targets.</div>
+          <Field label="Age"><input type="number" inputMode="numeric" style={S.input} value={form.age} onChange={e => upd("age", e.target.value)} placeholder="25" /><Err field="age" /></Field>
+          <Field label="Sex (optional)">
+            <ChoiceGrid options={[[null,"Skip"],["male","Male"],["female","Female"],["other","Other"]]} value={form.sex} onChange={v => upd("sex", v)} />
+          </Field>
+          <div style={S.row}>
+            <div style={S.flex1}><Field label="Height (cm)"><input type="number" inputMode="decimal" style={S.input} value={form.height_cm} onChange={e => upd("height_cm", e.target.value)} placeholder="170" /><Err field="height_cm" /></Field></div>
+            <div style={S.flex1}><Field label="Weight (kg)"><input type="number" inputMode="decimal" style={S.input} value={form.weight_kg} onChange={e => upd("weight_kg", e.target.value)} placeholder="70" /><Err field="weight_kg" /></Field></div>
+          </div>
+        </div>,
+
+        <div key={1}>
+          <div style={{ fontSize: 28, fontWeight: 800, marginBottom: 8, letterSpacing: -1 }}>Your Goal</div>
+          <div style={{ color: C.dim, marginBottom: 24, fontSize: 16 }}>What are you working toward?</div>
+          <Field label="Goal Weight (kg)"><input type="number" inputMode="decimal" style={S.input} value={form.goal_weight_kg} onChange={e => upd("goal_weight_kg", e.target.value)} placeholder="65" /><Err field="goal_weight_kg" /></Field>
+          <Field label="Goal Type">
+            <ChoiceGrid options={[["lose","Lose Fat"],["maintain","Maintain"],["gain","Build Muscle"]]} value={form.goal_type} onChange={v => upd("goal_type", v)} cols={3} />
+          </Field>
+          <Field label="Activity Level">
+            <ChoiceGrid options={[["sedentary","Sedentary"],["light","Lightly Active"],["moderate","Moderately Active"],["active","Very Active"]]} value={form.activity_level} onChange={v => upd("activity_level", v)} cols={2} />
+          </Field>
+          {form.goal_type !== "maintain" && (
+            <Field label="Rate">
+              <div style={{ display: "flex", gap: 8 }}>
+                {[[250,"Slow"],[500,"Moderate"],[750,"Aggressive"]].map(([v, l]) => (
+                  <div key={v} onClick={() => upd("goal_rate", v)} style={{ flex: 1, padding: "12px 8px", borderRadius: 10, border: `2px solid ${form.goal_rate === v ? (v === 750 ? C.orange : C.accent) : C.border}`, textAlign: "center", cursor: "pointer", fontSize: 14, fontWeight: form.goal_rate === v ? 700 : 400, color: form.goal_rate === v ? (v === 750 ? C.orange : C.accent) : C.dim, background: form.goal_rate === v ? (v === 750 ? C.orange + "15" : C.accent + "15") : "transparent" }}>
+                    <div>{l}</div><div style={{ fontSize: 12, marginTop: 2, opacity: 0.7 }}>{v} kcal/d</div>
+                  </div>
+                ))}
+              </div>
+              {form.goal_rate === 750 && <div style={S.warning}>⚠ Aggressive rate. Consult a healthcare professional before proceeding.</div>}
+            </Field>
+          )}
+        </div>,
+
+        <div key={2}>
+          <div style={{ fontSize: 28, fontWeight: 800, marginBottom: 8, letterSpacing: -1 }}>Your Plan</div>
+          <div style={{ color: C.dim, marginBottom: 24, fontSize: 16 }}>Here's your personalized daily target.</div>
+          <div style={{...S.card, textAlign: "center", padding: "32px 20px"}}>
+            <div style={S.label}>Daily Calorie Target</div>
+            <div style={{...S.bigNum, color: C.accent, fontSize: 52}}>
+              {fmt(calcTarget({...form, age: +form.age, height_cm: +form.height_cm, weight_kg: +form.weight_kg, goal_weight_kg: +form.goal_weight_kg, goal_rate: +form.goal_rate}))}
+            </div>
+            <div style={{ color: C.dim, fontSize: 16, marginTop: 4 }}>kcal / day</div>
+          </div>
+          <div style={S.cardAlt}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+              {[["BMR", Math.round(calcBMR({...form, age: +form.age, height_cm: +form.height_cm, weight_kg: +form.weight_kg})) + " kcal"],
+                ["TDEE", Math.round(calcBMR({...form, age: +form.age, height_cm: +form.height_cm, weight_kg: +form.weight_kg}) * (ACT[form.activity_level] || 1.2)) + " kcal"],
+                ["Goal", form.goal_type === "lose" ? "Lose Fat" : form.goal_type === "gain" ? "Build Muscle" : "Maintain"],
+                ["Adjustment", form.goal_type === "maintain" ? "None" : form.goal_rate + " kcal/d"]
+              ].map(([l, v]) => (
+                <div key={l}><div style={{ fontSize: 12, color: C.dim, textTransform: "uppercase", letterSpacing: 0.5 }}>{l}</div><div style={{ fontSize: 17, fontWeight: 700, marginTop: 2 }}>{v}</div></div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ];
+
+      const next = () => { if (validate()) { if (step === 2) finish(); else setStep(s => s + 1); } };
+
+      return (
+        <div style={{...S.app, paddingBottom: 20}}>
+          <div style={{ padding: "20px 20px 10px", display: "flex", gap: 6 }}>
+            {[0,1,2].map(i => <div key={i} style={{ flex: 1, height: 4, borderRadius: 2, background: i <= step ? C.accent : C.border }} />)}
+          </div>
+          <div style={S.page}>{steps[step]}</div>
+          <div style={{...S.page, display: "flex", gap: 10}}>
+            {step > 0 && <button style={{...S.btn, ...S.btnGhost, width: "auto", flex: "0 0 100px"}} onClick={() => setStep(s => s - 1)}>Back</button>}
+            <button style={S.btn} onClick={next}>{step === 2 ? "Start Tracking" : "Continue"}</button>
+          </div>
+        </div>
+      );
+    }
+
+    // ─── DASHBOARD ──────────────────────────────────
+    function Dashboard() {
+      const s = getDaySummary(getToday());
+      const remaining = s.target - s.net;
+      const isOver = remaining < 0;
+      const pct = clamp(s.net / s.target * 100, 0, 150);
+      const sc = isOver ? C.red : s.net > s.target * 0.9 ? C.yellow : C.green;
+
+      return (
+        <div style={S.page}>
+          <div style={{...S.card, textAlign: "center", padding: "24px 20px 20px"}}>
+            <div style={S.label}>Net Calories</div>
+            <div style={{...S.bigNum, color: sc}}>{fmt(s.net)}</div>
+            <div style={{ fontSize: 14, color: C.dim, marginTop: 4 }}>/ {fmt(s.target)} target</div>
+            <div style={{ background: C.border, borderRadius: 6, height: 10, marginTop: 16, overflow: "hidden" }}>
+              <div style={{ width: Math.min(pct, 100) + "%", height: "100%", borderRadius: 6, background: sc, transition: "width .4s ease" }} />
+            </div>
+            <div style={{...S.pill, background: sc + "20", color: sc, marginTop: 12}}>
+              {isOver ? fmt(Math.abs(remaining)) + " kcal over target" : fmt(remaining) + " kcal remaining"}
+            </div>
+          </div>
+
+          <div style={S.row}>
+            <div style={{...S.card, flex: 1, textAlign: "center"}}>
+              <div style={S.label}>Calories In</div>
+              <div style={{ fontSize: 26, fontWeight: 800, color: C.orange }}>{fmt(s.calIn)}</div>
+              <div style={{ fontSize: 12, color: C.dim }}>{s.foods.length} entries</div>
+            </div>
+            <div style={{...S.card, flex: 1, textAlign: "center"}}>
+              <div style={S.label}>Calories Out</div>
+              <div style={{ fontSize: 26, fontWeight: 800, color: C.green }}>{fmt(s.calOut)}</div>
+              <div style={{ fontSize: 12, color: C.dim }}>{fmt(s.steps)} steps + {s.exercises.length} ex</div>
+            </div>
+          </div>
+
+          <div style={S.card}>
+            <div style={{...S.label, marginBottom: 12}}>Today's Macros</div>
+            <MacroBar protein={s.protein} carbs={s.carbs} fat={s.fat} fibre={s.fibre} />
+          </div>
+        </div>
+      );
+    }
+
+    // ─── FOOD LOG ───────────────────────────────────
+    function FoodLog({ triggerRefresh }) {
+      const [adding, setAdding] = useState(false);
+      const [editing, setEditing] = useState(null);
+      const todayStr = getToday();
+      const foods = (DB.get("foods", [])).filter(f => f.date === todayStr);
+      const catLabels = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snack" };
+      const totals = {
+        cal: foods.reduce((s, f) => s + (f.calories || 0), 0),
+        p: foods.reduce((s, f) => s + (f.protein_g || 0), 0),
+        c: foods.reduce((s, f) => s + (f.carbs_g || 0), 0),
+        f: foods.reduce((s, f) => s + (f.fat_g || 0), 0),
+        fi: foods.reduce((s, f) => s + (f.fibre_g || 0), 0),
+      };
+
+      const saveEntry = (entry) => {
+        const all = DB.get("foods", []);
+        if (editing) { const i = all.findIndex(f => f.id === editing.id); if (i >= 0) all[i] = {...all[i], ...entry}; }
+        else all.push({ id: uid(), date: todayStr, ...entry });
+        DB.set("foods", all);
+        setAdding(false); setEditing(null); triggerRefresh();
+      };
+      const del = (id) => { DB.set("foods", DB.get("foods", []).filter(f => f.id !== id)); triggerRefresh(); };
+
+      if (adding || editing) return <FoodForm initial={editing} onSave={saveEntry} onCancel={() => { setAdding(false); setEditing(null); }} />;
+
+      return (
+        <div style={S.page}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+            <div style={{ fontSize: 15, color: C.dim }}>Total: <span style={{ color: C.text, fontWeight: 700 }}>{fmt(totals.cal)} kcal</span></div>
+            <button onClick={() => setAdding(true)} style={{...S.btn, width: "auto", padding: "10px 18px", fontSize: 15, display: "flex", alignItems: "center", gap: 6}}>
+              <Ic d={IC.plus} size={16} color="#fff" /> Add
+            </button>
+          </div>
+
+          {foods.length === 0 ? (
+            <div style={{...S.card, textAlign: "center", padding: "40px 20px", color: C.dim}}>
+              <div style={{ fontSize: 40, marginBottom: 8 }}>🍽</div>
+              <div style={{ fontSize: 17, fontWeight: 600 }}>No meals logged today</div>
+              <div style={{ fontSize: 14, marginTop: 4 }}>Tap "Add" to log your first meal</div>
+            </div>
+          ) : (
+            ["breakfast","lunch","dinner","snack"].map(cat => {
+              const cf = foods.filter(f => f.category === cat);
+              if (!cf.length) return null;
+              return (
+                <div key={cat} style={{ marginBottom: 16 }}>
+                  <div style={S.secTitle}>{catLabels[cat]}</div>
+                  {cf.map(f => (
+                    <div key={f.id} style={S.entryRow}>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontWeight: 600, fontSize: 16 }}>{f.name || catLabels[f.category]}</div>
+                        <div style={{ fontSize: 13, color: C.dim, marginTop: 2 }}>
+                          {f.protein_g ? "P:" + f.protein_g + "g " : ""}{f.carbs_g ? "C:" + f.carbs_g + "g " : ""}{f.fat_g ? "F:" + f.fat_g + "g " : ""}{f.fibre_g ? "Fi:" + f.fibre_g + "g" : ""}
+                        </div>
+                      </div>
+                      <div style={{ fontWeight: 800, fontSize: 17, marginRight: 10 }}>{fmt(f.calories)}</div>
+                      <div style={{ display: "flex", gap: 10 }}>
+                        <div onClick={() => setEditing(f)} style={{ cursor: "pointer", padding: 4 }}><Ic d={IC.edit} size={18} color={C.dim} /></div>
+                        <div onClick={() => del(f.id)} style={{ cursor: "pointer", padding: 4 }}><Ic d={IC.trash} size={18} color={C.red} /></div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })
+          )}
+          {foods.length > 0 && (
+            <div style={S.cardAlt}>
+              <MacroBar protein={totals.p} carbs={totals.c} fat={totals.f} fibre={totals.fi} compact />
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    function FoodForm({ initial, onSave, onCancel }) {
+      const [f, setF] = useState(initial || { category: "lunch", name: "", calories: "", protein_g: "", carbs_g: "", fat_g: "", fibre_g: "", time: "" });
+      const [err, setErr] = useState(null);
+      const upd = (k, v) => setF(p => ({...p, [k]: v}));
+      const save = () => {
+        if (!f.calories || +f.calories <= 0) { setErr("Calories required"); return; }
+        onSave({ category: f.category, name: f.name || null, calories: +f.calories, protein_g: f.protein_g ? +f.protein_g : null, carbs_g: f.carbs_g ? +f.carbs_g : null, fat_g: f.fat_g ? +f.fat_g : null, fibre_g: f.fibre_g ? +f.fibre_g : null, time: f.time || null });
+      };
+
+      return (
+        <div style={S.page}>
+          <div style={{ display: "flex", alignItems: "center", marginBottom: 20 }}>
+            <div onClick={onCancel} style={{ cursor: "pointer", marginRight: 12, padding: 4 }}><Ic d={IC.back} size={22} /></div>
+            <div style={{ fontSize: 20, fontWeight: 700 }}>{initial ? "Edit Meal" : "Add Meal"}</div>
+          </div>
+          <Field label="Category">
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              {["breakfast","lunch","dinner","snack"].map(v => (
+                <div key={v} onClick={() => upd("category", v)} style={{ padding: "10px", borderRadius: 10, border: `2px solid ${f.category === v ? C.accent : C.border}`, textAlign: "center", cursor: "pointer", fontSize: 15, fontWeight: f.category === v ? 700 : 400, color: f.category === v ? C.accent : C.dim, background: f.category === v ? C.accent + "15" : "transparent" }}>
+                  {v.charAt(0).toUpperCase() + v.slice(1)}
+                </div>
+              ))}
+            </div>
+          </Field>
+          <Field label="Meal Name (optional)"><input style={S.input} value={f.name} onChange={e => upd("name", e.target.value)} placeholder="e.g. Chicken rice" /></Field>
+          <Field label="Time (optional)"><input type="time" style={S.input} value={f.time} onChange={e => upd("time", e.target.value)} /></Field>
+          <Field label="Calories *"><input type="number" inputMode="numeric" style={S.input} value={f.calories} onChange={e => upd("calories", e.target.value)} placeholder="500" /></Field>
+          {err && <div style={{ color: C.red, fontSize: 14, marginBottom: 10 }}>{err}</div>}
+          <div style={S.row}>
+            <div style={S.flex1}><Field label="Protein (g)"><input type="number" inputMode="decimal" style={S.input} value={f.protein_g} onChange={e => upd("protein_g", e.target.value)} /></Field></div>
+            <div style={S.flex1}><Field label="Carbs (g)"><input type="number" inputMode="decimal" style={S.input} value={f.carbs_g} onChange={e => upd("carbs_g", e.target.value)} /></Field></div>
+          </div>
+          <div style={S.row}>
+            <div style={S.flex1}><Field label="Fat (g)"><input type="number" inputMode="decimal" style={S.input} value={f.fat_g} onChange={e => upd("fat_g", e.target.value)} /></Field></div>
+            <div style={S.flex1}><Field label="Fibre (g)"><input type="number" inputMode="decimal" style={S.input} value={f.fibre_g} onChange={e => upd("fibre_g", e.target.value)} /></Field></div>
+          </div>
+          <button style={{...S.btn, marginTop: 8}} onClick={save}>{initial ? "Save Changes" : "Add Meal"}</button>
+        </div>
+      );
+    }
+
+    // ─── ACTIVITY LOG ───────────────────────────────
+    function ActivityLog({ triggerRefresh }) {
+      const todayStr = getToday();
+      const [steps, setSteps] = useState(() => (DB.get("steps-" + todayStr, 0) || "").toString());
+      const [adding, setAdding] = useState(false);
+      const [editing, setEditing] = useState(null);
+      const exercises = (DB.get("exercises", [])).filter(e => e.date === todayStr);
+      const walkCal = Math.round((+steps || 0) * 0.04);
+      const exCal = exercises.reduce((s, e) => s + (e.calories_out || 0), 0);
+
+      const saveSteps = (val) => { setSteps(val); DB.set("steps-" + todayStr, +val || 0); triggerRefresh(); };
+
+      const saveEx = (entry) => {
+        const all = DB.get("exercises", []);
+        if (editing) { const i = all.findIndex(e => e.id === editing.id); if (i >= 0) all[i] = {...all[i], ...entry}; }
+        else all.push({ id: uid(), date: todayStr, ...entry });
+        DB.set("exercises", all);
+        setAdding(false); setEditing(null); triggerRefresh();
+      };
+      const delEx = (id) => { DB.set("exercises", DB.get("exercises", []).filter(e => e.id !== id)); triggerRefresh(); };
+
+      if (adding || editing) return <ExerciseForm initial={editing} onSave={saveEx} onCancel={() => { setAdding(false); setEditing(null); }} />;
+
+      return (
+        <div style={S.page}>
+          <div style={{...S.card, background: "linear-gradient(135deg, #1C2333 0%, #162030 100%)"}}>
+            <div style={S.secTitle}>Steps</div>
+            <div style={S.row}>
+              <div style={S.flex1}>
+                <input type="number" inputMode="numeric" style={{...S.input, fontSize: 24, fontWeight: 800, padding: "10px 14px"}} value={steps} onChange={e => saveSteps(e.target.value)} placeholder="0" />
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center", minWidth: 110 }}>
+                <div style={{ fontSize: 22, fontWeight: 800, color: C.green }}>{fmt(walkCal)}</div>
+                <div style={{ fontSize: 12, color: C.dim }}>kcal burned</div>
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, marginTop: 8 }}>
+            <div style={S.secTitle}>Exercises</div>
+            <button onClick={() => setAdding(true)} style={{...S.btn, width: "auto", padding: "8px 16px", fontSize: 14, display: "flex", alignItems: "center", gap: 6}}>
+              <Ic d={IC.plus} size={14} color="#fff" /> Add
+            </button>
+          </div>
+
+          {exercises.length === 0 ? (
+            <div style={{...S.card, textAlign: "center", padding: "32px 20px", color: C.dim}}>
+              <div style={{ fontSize: 36, marginBottom: 8 }}>🏋️</div>
+              <div style={{ fontSize: 16, fontWeight: 600 }}>No exercises logged</div>
+              <div style={{ fontSize: 14, marginTop: 4 }}>Tap "Add" to log a workout</div>
+            </div>
+          ) : (
+            exercises.map(e => (
+              <div key={e.id} style={S.entryRow}>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 600, fontSize: 16 }}>{e.type || "Exercise"}</div>
+                  {e.duration_min && <div style={{ fontSize: 13, color: C.dim }}>{e.duration_min} min</div>}
+                </div>
+                <div style={{ fontWeight: 800, fontSize: 17, marginRight: 10 }}>{fmt(e.calories_out)} kcal</div>
+                <div style={{ display: "flex", gap: 10 }}>
+                  <div onClick={() => setEditing(e)} style={{ cursor: "pointer", padding: 4 }}><Ic d={IC.edit} size={18} color={C.dim} /></div>
+                  <div onClick={() => delEx(e.id)} style={{ cursor: "pointer", padding: 4 }}><Ic d={IC.trash} size={18} color={C.red} /></div>
+                </div>
+              </div>
+            ))
+          )}
+
+          <div style={{...S.cardAlt, marginTop: 16, textAlign: "center"}}>
+            <div style={S.label}>Total Calories Out</div>
+            <div style={{ fontSize: 28, fontWeight: 800, color: C.green }}>{fmt(walkCal + exCal)} kcal</div>
+            <div style={{ fontSize: 13, color: C.dim, marginTop: 2 }}>Walking: {fmt(walkCal)} + Exercise: {fmt(exCal)}</div>
+          </div>
+        </div>
+      );
+    }
+
+    function ExerciseForm({ initial, onSave, onCancel }) {
+      const [f, setF] = useState(initial || { type: "", calories_out: "", duration_min: "" });
+      const [err, setErr] = useState(null);
+      const upd = (k, v) => setF(p => ({...p, [k]: v}));
+      const save = () => {
+        if (!f.calories_out || +f.calories_out <= 0) { setErr("Calories burned required"); return; }
+        onSave({ type: f.type || null, calories_out: +f.calories_out, duration_min: f.duration_min ? +f.duration_min : null });
+      };
+      return (
+        <div style={S.page}>
+          <div style={{ display: "flex", alignItems: "center", marginBottom: 20 }}>
+            <div onClick={onCancel} style={{ cursor: "pointer", marginRight: 12, padding: 4 }}><Ic d={IC.back} size={22} /></div>
+            <div style={{ fontSize: 20, fontWeight: 700 }}>{initial ? "Edit Exercise" : "Add Exercise"}</div>
+          </div>
+          <Field label="Type (optional)"><input style={S.input} value={f.type} onChange={e => upd("type", e.target.value)} placeholder="e.g. Running, Yoga" /></Field>
+          <Field label="Calories Burned *"><input type="number" inputMode="numeric" style={S.input} value={f.calories_out} onChange={e => upd("calories_out", e.target.value)} placeholder="300" /></Field>
+          {err && <div style={{ color: C.red, fontSize: 14, marginBottom: 10 }}>{err}</div>}
+          <Field label="Duration (min, optional)"><input type="number" inputMode="numeric" style={S.input} value={f.duration_min} onChange={e => upd("duration_min", e.target.value)} placeholder="45" /></Field>
+          <button style={{...S.btn, marginTop: 8}} onClick={save}>{initial ? "Save Changes" : "Add Exercise"}</button>
+        </div>
+      );
+    }
+
+    // ─── HISTORY ────────────────────────────────────
+    function History({ refresh }) {
+      const [expanded, setExpanded] = useState(null);
+      const allDates = useMemo(() => {
+        const dates = new Set();
+        (DB.get("foods", [])).forEach(f => dates.add(f.date));
+        (DB.get("exercises", [])).forEach(e => dates.add(e.date));
+        const all = DB.getAll();
+        Object.keys(all).forEach(k => { if (k.startsWith("steps-") && all[k]) dates.add(k.replace("steps-", "")); });
+        return [...dates].sort().reverse();
+      }, [refresh]);
+
+      if (!allDates.length) return (
+        <div style={S.page}>
+          <div style={{...S.card, textAlign: "center", padding: "48px 20px", color: C.dim}}>
+            <div style={{ fontSize: 44, marginBottom: 8 }}>📅</div>
+            <div style={{ fontSize: 18, fontWeight: 600 }}>No history yet</div>
+            <div style={{ fontSize: 15, marginTop: 4 }}>Start logging to see daily summaries here</div>
+          </div>
+        </div>
+      );
+
+      return (
+        <div style={S.page}>
+          {allDates.map(d => {
+            const s = getDaySummary(d);
+            const isToday = d === getToday();
+            const rem = s.target - s.net;
+            const over = rem < 0;
+            const sc = over ? C.red : C.green;
+            const open = expanded === d;
+            return (
+              <div key={d} style={{...S.card, cursor: "pointer", borderLeft: "3px solid " + sc}} onClick={() => setExpanded(open ? null : d)}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 16 }}>{isToday ? "Today" : new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}</div>
+                    <div style={{ fontSize: 13, color: C.dim, marginTop: 2 }}>In: {fmt(s.calIn)} | Out: {fmt(s.calOut)}</div>
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontWeight: 800, fontSize: 18, color: sc }}>Net {fmt(s.net)}</div>
+                    <div style={{...S.pill, background: sc + "20", color: sc, fontSize: 11, marginTop: 4}}>{over ? "Over" : "Under"} target</div>
+                  </div>
+                </div>
+                {open && (
+                  <div style={{ marginTop: 16, borderTop: "1px solid " + C.border, paddingTop: 14 }} onClick={e => e.stopPropagation()}>
+                    <div style={{ fontSize: 13, color: C.dim, marginBottom: 8 }}>Target: {fmt(s.target)} kcal | Steps: {fmt(s.steps)} ({fmt(s.walkCal)} kcal)</div>
+                    <MacroBar protein={s.protein} carbs={s.carbs} fat={s.fat} fibre={s.fibre} compact />
+                    {s.foods.length > 0 && (
+                      <div style={{ marginTop: 12 }}>
+                        <div style={{ fontSize: 12, color: C.dim, fontWeight: 700, marginBottom: 6, textTransform: "uppercase" }}>Meals</div>
+                        {s.foods.map(f => (
+                          <div key={f.id} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", fontSize: 14 }}>
+                            <span style={{ color: C.dim }}>{f.name || f.category}</span>
+                            <span style={{ fontWeight: 600 }}>{fmt(f.calories)} kcal</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {s.exercises.length > 0 && (
+                      <div style={{ marginTop: 10 }}>
+                        <div style={{ fontSize: 12, color: C.dim, fontWeight: 700, marginBottom: 6, textTransform: "uppercase" }}>Exercises</div>
+                        {s.exercises.map(e => (
+                          <div key={e.id} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", fontSize: 14 }}>
+                            <span style={{ color: C.dim }}>{e.type || "Exercise"}{e.duration_min ? " (" + e.duration_min + "m)" : ""}</span>
+                            <span style={{ fontWeight: 600 }}>{fmt(e.calories_out)} kcal</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    // ─── SETTINGS ───────────────────────────────────
+    function Settings({ triggerRefresh, onReset }) {
+      const profile = DB.get("profile");
+      const [f, setF] = useState(profile || {});
+      const [saved, setSaved] = useState(false);
+      const [confirmReset, setConfirmReset] = useState(false);
+      const upd = (k, v) => setF(p => ({...p, [k]: v}));
+
+      const save = () => {
+        const p = {...f, age: +f.age, height_cm: +f.height_cm, weight_kg: +f.weight_kg, goal_weight_kg: +f.goal_weight_kg, goal_rate: +f.goal_rate || 500};
+        p.daily_calorie_target = calcTarget(p);
+        DB.set("profile", p);
+        triggerRefresh();
+        setSaved(true); setTimeout(() => setSaved(false), 2000);
+      };
+
+      return (
+        <div style={S.page}>
+          <div style={S.card}>
+            <div style={S.secTitle}>Profile</div>
+            <div style={S.row}>
+              <div style={S.flex1}><Field label="Age"><input type="number" inputMode="numeric" style={S.input} value={f.age || ""} onChange={e => upd("age", e.target.value)} /></Field></div>
+              <div style={S.flex1}><Field label="Sex"><select style={S.select} value={f.sex || ""} onChange={e => upd("sex", e.target.value || null)}><option value="">Not set</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option></select></Field></div>
+            </div>
+            <div style={S.row}>
+              <div style={S.flex1}><Field label="Height (cm)"><input type="number" inputMode="decimal" style={S.input} value={f.height_cm || ""} onChange={e => upd("height_cm", e.target.value)} /></Field></div>
+              <div style={S.flex1}><Field label="Weight (kg)"><input type="number" inputMode="decimal" style={S.input} value={f.weight_kg || ""} onChange={e => upd("weight_kg", e.target.value)} /></Field></div>
+            </div>
+          </div>
+
+          <div style={S.card}>
+            <div style={S.secTitle}>Goals</div>
+            <Field label="Goal Weight (kg)"><input type="number" inputMode="decimal" style={S.input} value={f.goal_weight_kg || ""} onChange={e => upd("goal_weight_kg", e.target.value)} /></Field>
+            <Field label="Goal Type">
+              <div style={{ display: "flex", gap: 8 }}>
+                {["lose","maintain","gain"].map(v => (
+                  <div key={v} onClick={() => upd("goal_type", v)} style={{ flex: 1, padding: "10px", borderRadius: 10, border: `2px solid ${f.goal_type === v ? C.accent : C.border}`, textAlign: "center", cursor: "pointer", fontSize: 14, fontWeight: f.goal_type === v ? 700 : 400, color: f.goal_type === v ? C.accent : C.dim }}>{v.charAt(0).toUpperCase() + v.slice(1)}</div>
+                ))}
+              </div>
+            </Field>
+            <Field label="Activity Level">
+              <select style={S.select} value={f.activity_level || "moderate"} onChange={e => upd("activity_level", e.target.value)}>
+                <option value="sedentary">Sedentary</option><option value="light">Lightly Active</option><option value="moderate">Moderately Active</option><option value="active">Very Active</option>
+              </select>
+            </Field>
+            {f.goal_type !== "maintain" && (
+              <Field label="Rate">
+                <div style={{ display: "flex", gap: 8 }}>
+                  {[[250,"Slow"],[500,"Moderate"],[750,"Aggressive"]].map(([v, l]) => (
+                    <div key={v} onClick={() => upd("goal_rate", v)} style={{ flex: 1, padding: "10px", borderRadius: 10, border: `2px solid ${+f.goal_rate === v ? C.accent : C.border}`, textAlign: "center", cursor: "pointer", fontSize: 14, fontWeight: +f.goal_rate === v ? 700 : 400, color: +f.goal_rate === v ? C.accent : C.dim }}>{l}</div>
+                  ))}
+                </div>
+              </Field>
+            )}
+          </div>
+
+          {f.age && f.height_cm && f.weight_kg && (
+            <div style={{...S.cardAlt, textAlign: "center"}}>
+              <div style={{ fontSize: 13, color: C.dim }}>Calculated Daily Target</div>
+              <div style={{ fontSize: 32, fontWeight: 800, color: C.accent }}>{fmt(calcTarget({...f, age: +f.age, height_cm: +f.height_cm, weight_kg: +f.weight_kg, goal_weight_kg: +f.goal_weight_kg, goal_rate: +f.goal_rate || 500}))} kcal</div>
+            </div>
+          )}
+
+          <button style={S.btn} onClick={save}>{saved ? "✓ Saved!" : "Save Settings"}</button>
+
+          <div style={{ marginTop: 32 }}>
+            {!confirmReset ? (
+              <button style={{...S.btn, ...S.btnDanger, opacity: 0.7}} onClick={() => setConfirmReset(true)}>Reset All Data</button>
+            ) : (
+              <div style={{...S.card, border: "1px solid " + C.red}}>
+                <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 8, color: C.red }}>Are you sure?</div>
+                <div style={{ fontSize: 14, color: C.dim, marginBottom: 14 }}>This will permanently delete all data and settings.</div>
+                <div style={S.row}>
+                  <button style={{...S.btn, ...S.btnGhost, flex: 1}} onClick={() => setConfirmReset(false)}>Cancel</button>
+                  <button style={{...S.btn, ...S.btnDanger, flex: 1}} onClick={onReset}>Delete Everything</button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ─── MAIN APP ───────────────────────────────────
+    function App() {
+      const [hasProfile, setHasProfile] = useState(!!DB.get("profile"));
+      const [page, setPage] = useState("dashboard");
+      const [refresh, setRefresh] = useState(0);
+      const triggerRefresh = useCallback(() => setRefresh(r => r + 1), []);
+
+      if (!hasProfile) return <Onboarding onDone={() => { setHasProfile(true); setPage("dashboard"); triggerRefresh(); }} />;
+
+      const titles = { dashboard: "CalBalance", food: "Food Log", activity: "Activity", history: "History", settings: "Settings" };
+
+      return (
+        <div style={S.app}>
+          <Header title={titles[page]} />
+          {page === "dashboard" && <Dashboard key={refresh} />}
+          {page === "food" && <FoodLog key={refresh} triggerRefresh={triggerRefresh} />}
+          {page === "activity" && <ActivityLog key={refresh} triggerRefresh={triggerRefresh} />}
+          {page === "history" && <History refresh={refresh} />}
+          {page === "settings" && <Settings triggerRefresh={triggerRefresh} onReset={() => { DB.clear(); setHasProfile(false); setPage("dashboard"); }} />}
+          <NavBar page={page} setPage={setPage} />
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+
+  <script>
+    // Register Service Worker
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").then(
+          (reg) => console.log("SW registered:", reg.scope),
+          (err) => console.log("SW failed:", err)
+        );
+      });
+    }
+  </script>
+</body>
+</html>
